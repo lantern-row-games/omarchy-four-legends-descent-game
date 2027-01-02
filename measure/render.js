@@ -3,80 +3,155 @@
 // say whether a sound is good.
 //
 // SOUND_LIST comes from list.js: [{ name, says, play, each, seconds }]. play: makes the sound, as the game does. each: called 60
-// times a second instead, for music and surroundings. seconds: how long to record (2 if left out).
-// alone: it never comes together with the others, as two weapons of which the hero has one. Both see everything in the
+// times a second instead, for music and surroundings. seconds: how long to record (2 if left out). alone: true for a sound that never
+// comes together with the others, as two weapons of which the hero has one. Both see everything in the
 // page. forgetSounds(): lets go of audio nodes that the game itself keeps, since every recording has an audio context of its own.
+//
+// REAL_ROUND, also from list.js, is a real round that plays itself: { begin, step, seconds }. begin: starts one, and another when it is
+// over. step: called before each picture, and presses the keys or moves for the player. The whole round is recorded, and the page
+// shows the moment in which most begins at once, as the player would hear it. Without REAL_ROUND, every sound is played at once instead.
 const RATE_ = 48000;
 // A compressor that has just begun damps everything for a moment, and in silence it stands still. So each recording begins with a
 // second that isn't shown, in which a signal nobody could hear keeps it awake, as the music does in the game.
 const LEAD = 1;
 
-function pretendLive(offline) {
+// began: takes the time at which each tone or noise begins.
+function pretendLive(offline, began = []) {
   return new Proxy(offline, {
     get(target, name) {
       if (name === 'state') return 'running';
-      if (name === 'resume') return () => {};
+      if (name === 'resume' || name === 'suspend') return () => {};
+      if (name === 'createOscillator' || name === 'createBufferSource')
+        return () => {
+          const node = target[name]();
+          node.start = (at = 0, ...more) => {
+            began.push(Math.max(at, target.currentTime));
+            Object.getPrototypeOf(node).start.call(node, at, ...more);
+          };
+          return node;
+        };
       const value = target[name];
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
 }
 
-async function record({ play, each, seconds = 2 }) {
+// Calls each(n) sixty times a second while it records, n from 0. What the game puts off is done at its time in the recording.
+async function record(seconds, each, began) {
   const offline = new OfflineAudioContext(2, (LEAD + seconds) * RATE_, RATE_);
   const later = [];
-  const real = window.setTimeout;
-  _audio = pretendLive(offline);
+  const real = [window.setTimeout, window.clearTimeout];
+  let broke = null;
+  _audio = pretendLive(offline, began);
   _places = null;
   Object.assign(score_, { bus: null, loud: undefined, next: 0 });
   forgetSounds();
-  state = 'playing';
-  // What the game puts off is done at its time in the recording.
-  const acting = work => {
-    window.setTimeout = (what, ms = 0) => later.push({ at: offline.currentTime + ms / 1000, what });
+  let id = -1;
+  const act = n => {
+    window.setTimeout = (what, ms = 0) => (later.push({ at: offline.currentTime + ms / 1000, what, id: --id }), id);
+    window.clearTimeout = which => {
+      const at = later.findIndex(l => l.id === which);
+      if (at >= 0) later.splice(at, 1);
+      else real[1].call(window, which);
+    };
+    performance.now = () => offline.currentTime * 1000;
     try {
-      work();
-    } finally {
-      window.setTimeout = real;
-    }
-  };
-  const step = () =>
-    acting(() => {
       for (const one of later.filter(l => l.at <= offline.currentTime)) {
+        if (!later.includes(one)) continue; // called off by the one before
         later.splice(later.indexOf(one), 1);
         one.what();
       }
-      each?.();
-    });
+      each(n);
+    } catch (error) {
+      broke ??= error;
+    } finally {
+      [window.setTimeout, window.clearTimeout] = real;
+      delete performance.now;
+    }
+  };
   const faint = offline.createConstantSource();
   faint.offset.value = 1e-5;
   faint.connect(speakers());
   faint.start();
-  for (let n = 0; n < seconds * 60; n++)
+  const wait = n =>
     offline.suspend(LEAD + n / 60).then(() => {
-      if (n) step();
-      else acting(() => (play ?? each)());
+      if (!broke) act(n);
+      if (n + 1 < seconds * 60) wait(n + 1);
       offline.resume();
     });
+  wait(0);
   const all = await offline.startRendering();
   const buffer = new AudioBuffer({ length: seconds * RATE_, numberOfChannels: 2, sampleRate: RATE_ });
   for (const side of [0, 1]) buffer.copyToChannel(all.getChannelData(side).subarray(LEAD * RATE_), side);
   _mixers.delete(_audio);
   _audio = null;
+  if (broke) throw broke;
   return buffer;
 }
 
+function recordOne({ play, each, seconds = 2 }) {
+  state = 'playing';
+  return record(seconds, n => {
+    if (play) n || play();
+    else each();
+  });
+}
+
+// A round as it is played, without its pictures. Cut out: three seconds around the half second in which most tones and noises begin.
+async function recordRound({ begin, step, seconds = 120 }) {
+  const began = [];
+  const drawn = [renderer, composer].filter(Boolean);
+  for (const one of drawn) one.render = () => {};
+  let idle = 0;
+  const all = await record(
+    seconds,
+    n => {
+      window.SOUNDS_AT = `a round, second ${Math.floor(n / 60)} of ${seconds}`;
+      idle = ['playing', 'ending'].includes(state) ? 0 : idle + 1;
+      if (!n || idle > 120) {
+        begin();
+        idle = 0;
+      }
+      step();
+      _frame(1 / 60);
+    },
+    began,
+  );
+  for (const one of drawn) delete one.render;
+  const times = began.map(t => t - LEAD).sort((a, b) => a - b);
+  let first = 0;
+  let most = [0, 0];
+  times.forEach((t, n) => {
+    while (times[first] < t - 0.5) first++;
+    if (n - first + 1 > most[0]) most = [n - first + 1, times[first]];
+  });
+  const from = Math.max(0, Math.min(seconds - 3, most[1] - 0.5));
+  const buffer = new AudioBuffer({ length: 3 * RATE_, numberOfChannels: 2, sampleRate: RATE_ });
+  for (const side of [0, 1]) {
+    const start = Math.round(from * RATE_);
+    buffer.copyToChannel(all.getChannelData(side).subarray(start, start + buffer.length), side);
+  }
+  const whole = measure(all);
+  return {
+    buffer,
+    clipped: whole.clipped,
+    says: `From second ${from.toFixed(1)} of ${seconds}, played by the computer: ${most[0]} tones and noises begin within half a second. Highest peak in all ${seconds} seconds: ${whole.peak}`,
+  };
+}
+
 // peak: the loudest sample, of 1. loud: the loudest 0.4 seconds, in decibels below the loudest there can be. long: until it is a
-// thousandth of its peak. hz: how bright, from how often the wave crosses zero. clipped: samples at the very top.
+// thousandth of its peak. hz: how bright, from how often the wave crosses zero. clipped: how often the wave is cut flat, three samples or
+// more in a row at the very top. One sample that touches it can't be heard, and the mixer bends whatever is too loud to stay below 1.
 function measure(buffer) {
   const sides = [0, 1].map(n => buffer.getChannelData(n));
   const mono = sides[0].map((v, i) => (v + sides[1][i]) / 2);
   let peak = 0;
   let clipped = 0;
   for (const side of sides)
-    for (const v of side) {
-      peak = Math.max(peak, Math.abs(v));
-      if (Math.abs(v) >= 0.999) clipped++;
+    for (let i = 0, flat = 0; i < side.length; i++) {
+      peak = Math.max(peak, Math.abs(side[i]));
+      flat = Math.abs(side[i]) >= 0.999 ? flat + 1 : 0;
+      if (flat === 3) clipped++;
     }
   const span = Math.round(0.4 * RATE_);
   let sum = 0;
@@ -152,12 +227,16 @@ async function showSounds() {
     play: () => SOUND_LIST.forEach(one => one.alone || one.play?.()),
     seconds: 3,
   };
-  for (const one of [...SOUND_LIST, everything]) {
+  const round = typeof REAL_ROUND === 'undefined' ? null : { name: 'The busiest moment of a round', round: REAL_ROUND };
+  for (const one of [...SOUND_LIST, round ?? everything]) {
     const row = document.createElement('tr');
     table.append(row);
-    const buffer = await record(one);
-    const found = measure(buffer);
-    numbers.push({ name: one.name, ...found });
+    window.SOUNDS_AT = one.name;
+    const real_ = one.round ? await recordRound(one.round) : null;
+    const buffer = real_?.buffer ?? (await recordOne(one));
+    const found = { ...measure(buffer), ...(real_ && { clipped: real_.clipped }) };
+    if (real_) one.says = real_.says;
+    numbers.push({ name: one.name, ...found, ...(real_ && { says: real_.says }) });
     buffers.push([row, buffer]);
     const button = document.createElement('button');
     button.textContent = '▶';
@@ -203,4 +282,7 @@ async function showSounds() {
   window.SOUNDS = numbers;
 }
 
-showSounds();
+showSounds().catch(error => {
+  window.SOUNDS_BROKE = `${window.SOUNDS_AT}: ${error.stack ?? error}`;
+  console.error(error);
+});

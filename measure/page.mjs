@@ -13,8 +13,15 @@ const swap = (text, from, to) => {
 
 const page = read('index.html');
 const [name] = /const NAME = '[^']+/.exec(page);
+// A line `// @include testlib/bot.js` in list.js becomes that file: a player that the tests have may play the round here too.
+const list = read('measure/list.js').replace(/^\/\/ @include (\S+)$/gm, (_, file) =>
+  read(file)
+    .replace(/^import [^;]*;$/gm, '')
+    .replace(/^export /gm, ''),
+);
 const own = swap(page, name, `${name}-sounds`); // its own saves, so that nobody's game is touched
+// In a block of their own, so that both may use names the game has: here it is `record`.
 fs.writeFileSync(
   new URL('sounds.html', root),
-  swap(own, 'renderer.setAnimationLoop(frame);\n', `${read('measure/list.js')}\n${read('measure/render.js')}`),
+  swap(own, 'renderer.setAnimationLoop(frame);\n', `{\n${list}\n${read('measure/render.js')}\n}\n`),
 );
