@@ -1,4 +1,14 @@
 {
+  "src/rules.js": {
+    "changes": 1475,
+    "failed": 1378,
+    "endless": 97,
+    "unnoticed": 0,
+    "limits": 0,
+    "ignored": 0,
+    "fingerprint": "b2209a237753",
+    "date": "2027-01-02"
+  },
   "src/look.js": {
     "unnoticed": 0,
     "github": "aa75ab4",
