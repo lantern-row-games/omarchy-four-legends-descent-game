@@ -4,6 +4,7 @@ Numbers are MAJOR.MINOR.PATCH. MAJOR: something saved or shared from before no l
 
 ## Next
 
+- A damaged saved game starts a new run instead of showing nonsense.
 - Each of the nine worlds has its own sound: woods, air like glass, water, high wind, forges, dripping dark, ice, near silence, and fire. Your steps change with the ground.
 - Striped squares hum before they are struck, louder the nearer they are, and higher when you stand on one.
 - Each legend's weapon sounds like what it is: iron, steel, bronze or bone. You hear it fly, bounce, hit, fall and come back.

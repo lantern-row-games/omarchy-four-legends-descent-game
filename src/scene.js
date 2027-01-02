@@ -501,7 +501,8 @@ function addView(being) {
   if (!hero) {
     view.tag = document.createElement('div');
     view.tag.className = 'tag';
-    view.tag.innerHTML = `<svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="${ICON[being.kind]}"/></svg><b>${being.hp}</b>`;
+    view.tag.innerHTML = `<svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="${ICON[being.kind]}"/></svg><b></b>`;
+    view.tag.querySelector('b').textContent = being.hp;
     $('tags').append(view.tag);
   }
   views.set(id, view);

@@ -87,6 +87,8 @@ export const HEROES = [
   { weapon: 'shield', hp: 5, bounce: 7, bite: 1, shove: 0 },
   { weapon: 'sword', hp: 8, bounce: 3, bite: 1, shove: 1 },
 ];
+// On Fierce everybody but a boss has one health more.
+const healthOf = (kind, level) => KIND[kind].hp + (level === 2 && !KIND[kind].boss ? 1 : 0);
 // A boss wakes at half its health: no blow takes it lower until it has had a turn of its own, a strike or a step.
 export const halfOf = foe => Math.ceil(KIND[foe.kind].hp / 2);
 export const spared = foe => (KIND[foe.kind].boss && !foe.acted && foe.hp >= halfOf(foe) ? halfOf(foe) : 0);
@@ -201,7 +203,7 @@ export function nextFloor() {
       kind,
       x,
       y,
-      hp: KIND[kind].hp + (g.level === 2 && !KIND[kind].boss ? 1 : 0),
+      hp: healthOf(kind, g.level),
       plan: null,
       stun: has('horn') ? 2 : 0,
     });
@@ -669,17 +671,35 @@ export function fatal(order) {
   return dead;
 }
 
-// A saved run, or null if it isn't one worth going back to; and picking one up again.
+// A saved run, or null if it is over or damaged: every number has to be a whole one that the game itself could have written.
+const whole = (v, low, high = Infinity) => Number.isInteger(v) && v >= low && v <= high;
+const onBoard = at => whole(at?.x, 0, W - 1) && whole(at.y, 0, H - 1);
+const soundPlan = plan => plan === null || !plan.cells || (Array.isArray(plan.cells) && plan.cells.every(([x, y]) => onBoard({ x, y })));
+const soundFoe = (foe, level) =>
+  Object.hasOwn(KIND, foe.kind) &&
+  onBoard(foe) &&
+  whole(foe.id, 1) &&
+  whole(foe.hp, 1, healthOf(foe.kind, level)) &&
+  whole(foe.stun, 0) &&
+  soundPlan(foe.plan);
+const knownRelics = list => Array.isArray(list) && list.every(r => RELICS.includes(r));
 export const restore = s =>
   s &&
-  HEROES[s.who] &&
-  Array.isArray(s.foes) &&
-  s.tiles?.length === W * H &&
-  s.hero &&
+  whole(s.who, 0, HEROES.length - 1) &&
+  whole(s.level, 0, 2) &&
+  whole(s.floor, 1, PACKS.length) &&
+  whole(s.max, 1, HEROES[s.who].hp + 5) && // three more on the gentlest level, and two for the apple
+  whole(s.hp, 1, s.max) &&
+  [s.seed, s.score, s.throws, s.kills, s.bestHit, s.dice, s.daily ?? 0].every(v => whole(v, 0)) &&
+  onBoard(s.hero) &&
+  (s.axe === null || onBoard(s.axe)) &&
   !s.over &&
-  s.foes.every(f => KIND[f.kind]) &&
-  s.relics?.every(r => RELICS.includes(r)) &&
-  s.seed >= 0
+  s.tiles?.length === W * H &&
+  s.tiles.every(t => ['floor', 'pillar', 'bumper', 'fire'].includes(t)) &&
+  Array.isArray(s.foes) &&
+  s.foes.every(f => soundFoe(f, s.level)) &&
+  knownRelics(s.relics) &&
+  (s.picks === null || knownRelics(s.picks))
     ? s
     : null;
 export function resume(run) {

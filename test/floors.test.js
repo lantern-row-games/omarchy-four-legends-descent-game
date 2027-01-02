@@ -1,6 +1,6 @@
 import { test, assert } from '../testlib/soft.js';
 import * as D from '../src/rules.js';
-import { hall } from '../testlib/helpers.js';
+import { hall, play } from '../testlib/helpers.js';
 
 test('there is something of everything', () => {
   assert.deepEqual([D.PACKS.length, D.HEROES.length, D.RELICS.length, new Set(D.RELICS).size], [9, 4, 16, 16]);
@@ -172,6 +172,93 @@ test('a saved run comes back, unless it is damaged or over', () => {
     assert.equal(D.restore({ ...save, ...more }), null, JSON.stringify(more));
   assert.equal(D.restore({ ...save, seed: 0, relics: ['belt'] }).relics.length, 1);
   assert.deepEqual([D.restore(null), D.restore(undefined)], [null, null]);
+});
+
+test('every number in a saved run has its range, and one outside it means a new run', () => {
+  D.newRun(0, 1, 9);
+  const save = JSON.parse(JSON.stringify(D.g));
+  const ok = (more, what = save) => D.restore({ ...what, ...more }) !== null;
+  const edges = (name, low, high, make = v => ({ [name]: v })) => {
+    assert.ok(ok(make(low)), `${name} ${low}`);
+    for (const bad of [low - 1, low + 0.5, String(low), `<img src=x>`, null, undefined, NaN])
+      if (name !== 'daily' || bad != null) assert.ok(!ok(make(bad)), `${name} ${bad}`);
+    if (high === undefined) return assert.ok(ok(make(1e9)), name);
+    assert.ok(ok(make(high)), `${name} ${high}`);
+    assert.ok(!ok(make(high + 1)), `${name} ${high + 1}`);
+  };
+  edges('who', 0, 3, who => ({ who, hp: 1, max: 1 }));
+  edges('level', 0, 2);
+  edges('floor', 1, 9);
+  edges('max', 1, 11, max => ({ max, hp: 1 }));
+  edges('hp', 1, 6);
+  for (const name of ['seed', 'score', 'throws', 'kills', 'bestHit', 'dice', 'daily']) edges(name, 0);
+  assert.ok(ok({ daily: null }));
+  edges('hero.x', 0, 12, x => ({ hero: { x, y: 7 } }));
+  edges('hero.y', 0, 8, y => ({ hero: { x: 6, y } }));
+  edges('axe.x', 0, 12, x => ({ axe: { x, y: 2 } }));
+  edges('axe.y', 0, 8, y => ({ axe: { x: 6, y } }));
+  assert.ok(ok({ axe: null }) && !ok({ axe: undefined }));
+  const foe = { id: 3, kind: 'troll', x: 1, y: 1, hp: 5, plan: null, stun: 0 };
+  const withFoe = (more, level = 1) => ({ level, foes: [{ ...foe, ...more }] });
+  edges('foe.x', 0, 12, x => withFoe({ x }));
+  edges('foe.y', 0, 8, y => withFoe({ y }));
+  edges('foe.hp', 1, 5, hp => withFoe({ hp }));
+  edges('foe.hp on Fierce', 1, 6, hp => withFoe({ hp }, 2));
+  edges('boss.hp on Fierce', 1, 9, hp => withFoe({ kind: 'cyclops', hp }, 2));
+  edges('foe.id', 1, undefined, id => withFoe({ id }));
+  edges('foe.stun', 0, undefined, stun => withFoe({ stun }));
+  assert.ok(!ok({ foes: [foe, { ...foe, hp: 0 }] }));
+  assert.ok(!ok(withFoe({ kind: 'constructor' })));
+});
+
+test('what an enemy is about to do, the squares and the choice of relics are looked at too', () => {
+  D.newRun(0, 1, 9);
+  const save = JSON.parse(JSON.stringify(D.g));
+  const ok = more => D.restore({ ...save, ...more }) !== null;
+  const plans = plan => ok({ foes: [{ ...save.foes[0], plan }] });
+  assert.deepEqual([null, { slam: true }, { dx: 1, dy: 0 }, { cells: [] }, { cells: [[12, 8]] }].map(plans), [
+    true,
+    true,
+    true,
+    true,
+    true,
+  ]);
+  assert.deepEqual(
+    [
+      {
+        cells: [
+          [12, 8],
+          [13, 8],
+        ],
+      },
+      { cells: [[0, 9]] },
+      { cells: 'all' },
+    ].map(plans),
+    [false, false, false],
+  );
+  const tiles = (...first) => ok({ tiles: [...first, ...Array(117 - first.length).fill('floor')] });
+  assert.deepEqual([tiles('floor', 'pillar', 'bumper', 'fire'), tiles('lava'), tiles('')], [true, false, false]);
+  assert.ok(!ok({ tiles: Array(116).fill('floor') }));
+  assert.deepEqual(
+    [ok({ picks: ['belt', 'awe'] }), ok({ picks: ['belt', 'spoon'] }), ok({ picks: 'belt' }), ok({ relics: 'belt' })],
+    [true, false, false, false],
+  );
+});
+
+test('whatever the game itself saves comes back, on every floor, at every turn', () => {
+  for (const who of [0, 1, 2, 3])
+    for (const level of [0, 1, 2])
+      for (let floor = 1; floor <= 9; floor++) {
+        D.newRun(who, level, 40 + who * 3 + level);
+        D.g.floor = floor - 1;
+        D.nextFloor();
+        for (let k = 0; k < 40 && !D.g.over; k++) {
+          D.g.hp = D.g.max; // so that it goes on for a while
+          const save = JSON.parse(JSON.stringify(D.g));
+          if (!D.restore(save)) return assert.fail(`${who} ${level} ${floor}, turn ${k}: ${JSON.stringify(save)}`);
+          play(k);
+        }
+      }
 });
 
 test('a run picked up again gives new foes numbers of their own', () => {
