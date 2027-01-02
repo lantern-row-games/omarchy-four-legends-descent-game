@@ -1,0 +1,32 @@
+{
+  "src/look.js": {
+    "unnoticed": 0,
+    "github": "aa75ab4",
+    "fingerprint": "be492795feeb",
+    "date": "2027-01-02"
+  },
+  "src/hark.js": {
+    "unnoticed": 0,
+    "github": "aa75ab4",
+    "fingerprint": "ca7db89d8a0c",
+    "date": "2027-01-02"
+  },
+  "src/shared/kit.js": {
+    "unnoticed": 0,
+    "github": "aa75ab4",
+    "fingerprint": "283cf1773a12",
+    "date": "2027-01-02"
+  },
+  "src/shared/binds.js": {
+    "unnoticed": 0,
+    "github": "aa75ab4",
+    "fingerprint": "5d5620cccb13",
+    "date": "2027-01-02"
+  },
+  "src/shared/mixer.js": {
+    "unnoticed": 0,
+    "github": "aa75ab4",
+    "fingerprint": "fbe670ed90ac",
+    "date": "2027-01-02"
+  }
+}
